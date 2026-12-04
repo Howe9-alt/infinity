@@ -562,3 +562,40 @@ class TestInfinity:
         delete_res, extra_result = table_obj.output(["*"]).to_df()
         print(delete_res)
         db_obj.drop_table("test_filter_expression" + suffix, ConflictType.Error)
+
+    def test_delete_zero_match_and_empty_table(self, suffix):
+        table_name = "test_delete_zero_match_and_empty" + suffix
+        db_obj = self.infinity_obj.get_database("default_db")
+        db_obj.drop_table(table_name, ConflictType.Ignore)
+        table_obj = db_obj.create_table(
+            table_name,
+            {"c1": {"type": "int"}},
+            ConflictType.Error,
+        )
+
+        # Unfiltered delete on an empty table
+        res = table_obj.delete()
+        assert res.error_code == ErrorCode.OK
+        assert res.deleted_rows == 0
+
+        # Filtered delete matching zero rows on a non-empty table
+        table_obj.insert([{"c1": 1}, {"c1": 2}])
+        res = table_obj.delete("c1 = 999")
+        assert res.error_code == ErrorCode.OK
+        assert res.deleted_rows == 0
+
+        # Filtered delete matching one row, then unfiltered delete of remaining row
+        res = table_obj.delete("c1 = 1")
+        assert res.error_code == ErrorCode.OK
+        assert res.deleted_rows == 1
+
+        res = table_obj.delete()
+        assert res.error_code == ErrorCode.OK
+        assert res.deleted_rows == 1
+
+        # Second unfiltered delete on now-empty table
+        res = table_obj.delete()
+        assert res.error_code == ErrorCode.OK
+        assert res.deleted_rows == 0
+
+        db_obj.drop_table(table_name, ConflictType.Error)
