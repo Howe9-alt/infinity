@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import logging
+import math
 from functools import wraps
 
 from readerwriterlock import rwlock
@@ -87,8 +88,20 @@ TRY_TIMES = 10
 
 class ThriftInfinityClient:
     def __init__(
-        self, uri: URI, *, try_times: int = TRY_TIMES, logger: logging.Logger = None
+        self,
+        uri: URI,
+        *,
+        try_times: int = TRY_TIMES,
+        logger: logging.Logger = None,
+        timeout: float | None = None,
     ):
+        if timeout is not None and (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
+            raise ValueError("timeout must be a positive finite number of seconds")
         # Every call shares one transport/protocol pair, so calls must be
         # exclusive: with a reader lock two threads interleave
         # `readMessageBegin` and split each other's replies (seen as
@@ -97,6 +110,7 @@ class ThriftInfinityClient:
 
         self.session_id = -1
         self.uri = uri
+        self.timeout_ms = timeout * 1000.0 if timeout is not None else None
         self.transport = None
         self._reconnect()
         self._is_connected = True
@@ -130,14 +144,15 @@ class ThriftInfinityClient:
         if self.transport is not None:
             self.transport.close()
             self.transport = None
-        # self.transport = TTransport.TFramedTransport(TSocket.TSocket(self.uri.ip, self.uri.port))  # async
-        self.transport = TTransport.TBufferedTransport(
-            TSocket.TSocket(self.uri.ip, self.uri.port)
-        )  # sync
-        self.protocol = TBinaryProtocol.TBinaryProtocol(self.transport)
-        # self.protocol = TCompactProtocol.TCompactProtocol(self.transport)
-        self.client = InfinityService.Client(self.protocol)
-        self.transport.open()
+        sock = TSocket.TSocket(self.uri.ip, self.uri.port)
+        timeout_ms = getattr(self, "timeout_ms", None)
+        if timeout_ms is not None:
+            sock.setTimeout(timeout_ms)
+        # transport = TTransport.TFramedTransport(sock)  # async
+        transport = TTransport.TBufferedTransport(sock)  # sync
+        protocol = TBinaryProtocol.TBinaryProtocol(transport)
+        # protocol = TCompactProtocol.TCompactProtocol(transport)
+        client = InfinityService.Client(protocol)
 
         # version: 0.2.0.dev2, client_version: 1
         # version: 0.2.0.dev3, client_version: 2
@@ -177,15 +192,24 @@ class ThriftInfinityClient:
         # version: 0.7.0, 0.7.1, 0.7.2, client_version: 36
         # version: 0.7.3, 0.7.4, 0.7.5, client_version: 37
         try:
-            res = self.client.Connect(ConnectRequest(client_version=37))  # 0.7.5
+            transport.open()
+            res = client.Connect(ConnectRequest(client_version=37))  # 0.7.5
         except TApplicationException as e:
+            transport.close()
             # `Connect` bypasses `retry_wrapper`, so the mapping lives here too.
             raise InfinityException(
                 ErrorCode.PROTOCOL_ERROR,
                 f"protocol error from server: {e.message or e}",
             ) from e
+        except BaseException:
+            transport.close()
+            raise
         if res.error_code != 0:
+            transport.close()
             raise InfinityException(res.error_code, res.error_msg)
+        self.transport = transport
+        self.protocol = protocol
+        self.client = client
         self.session_id = res.session_id
 
     def retry_wrapper(func):

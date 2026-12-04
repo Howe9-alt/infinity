@@ -52,6 +52,7 @@ public:
         const std::shared_ptr<Bitmask> &output_null = output_column->nulls_ptr_;
 
         if (json_column->vector_type() == ColumnVectorType::kFlat) {
+            output_column->Finalize(0);
             for (size_t row_index = 0; row_index < row_count; row_index++) {
                 if (json_column->nulls_ptr_ && !json_column->nulls_ptr_->IsTrue(row_index)) {
                     output_column->AppendValue(MakeValueFunc(T{}));
@@ -116,6 +117,7 @@ void JsonContains(const DataBlock &input, std::shared_ptr<ColumnVector> &output)
     auto row_count = input.row_count();
 
     if (json_column->vector_type() == ColumnVectorType::kFlat) {
+        output->Finalize(0);
         for (size_t row_index = 0; row_index < row_count; row_index++) {
             const auto json_info = json_column_data[row_index];
             auto json_data = json_column->buffer_->GetVarchar(json_info.file_offset_, json_info.length_);
@@ -153,6 +155,7 @@ void JsonContainsPath(const DataBlock &input, std::shared_ptr<ColumnVector> &out
     auto row_count = input.row_count();
 
     if (json_column->vector_type() == ColumnVectorType::kFlat) {
+        output->Finalize(0);
         for (size_t row_index = 0; row_index < row_count; row_index++) {
             const auto json_info = json_column_data[row_index];
             auto json_data = json_column->buffer_->GetVarchar(json_info.file_offset_, json_info.length_);
