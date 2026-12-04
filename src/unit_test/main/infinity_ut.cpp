@@ -14,6 +14,8 @@
 
 module;
 
+#include <csignal>
+
 #include "unit_test/gtest_expand.h"
 
 module infinity_core:ut.infinity;
@@ -21,6 +23,7 @@ module infinity_core:ut.infinity;
 import :ut.base_test;
 import :infinity;
 import :query_result;
+import :status;
 import :data_block;
 import :value;
 import :query_options;
@@ -368,5 +371,45 @@ TEST_F(InfinityTest, test2) {
 
     infinity->LocalDisconnect();
 
+    Infinity::LocalUnInit();
+}
+
+TEST_F(InfinityTest, unrecoverable_exception_sets_error_status) {
+    using namespace infinity;
+    infinity::Infinity::LocalUnInit();
+    std::string path = GetHomeDir();
+    RemoveDbDirs();
+    Infinity::LocalInit(path);
+
+    std::shared_ptr<Infinity> infinity = Infinity::LocalConnect();
+
+    struct SigUsr1Guard {
+        void (*prev_)(int);
+        SigUsr1Guard() : prev_(std::signal(SIGUSR1, SIG_IGN)) {}
+        ~SigUsr1Guard() { std::signal(SIGUSR1, prev_); }
+    } sig_guard;
+
+    // Passing null output_columns triggers UnrecoverableError in QueryBinder::BindSelect.
+    // QueryContext::QueryStatement must populate an error status instead of returning OK.
+    SearchExpr *search_expr = nullptr;
+    std::vector<ParsedExpr *> *output_columns = nullptr;
+    QueryResult result = infinity->Search("default_db",
+                                          "nonexistent_table",
+                                          search_expr,
+                                          nullptr,
+                                          nullptr,
+                                          nullptr,
+                                          output_columns,
+                                          nullptr,
+                                          nullptr,
+                                          nullptr,
+                                          nullptr,
+                                          false);
+    EXPECT_FALSE(result.IsOk());
+    EXPECT_EQ(result.ErrorCode(), ErrorCode::kUnexpectedError);
+    EXPECT_EQ(result.result_table_, nullptr);
+    EXPECT_NE(std::string(result.ErrorMsg()).find("SELECT list is needed"), std::string::npos);
+
+    infinity->LocalDisconnect();
     Infinity::LocalUnInit();
 }

@@ -1408,14 +1408,24 @@ public:
                 expr_parsed_result->exprs_ptr_->at(0) = nullptr;
 
                 if (result.IsOk()) {
-                    json_response["error_code"] = 0;
-                    http_status = HTTPStatus::CODE_200;
+                    if (result.result_table_ == nullptr) {
+                        json_response["error_code"] = ErrorCode::kUnexpectedError;
+                        json_response["error_msg"] = "Empty delete result table";
+                        http_status = HTTPStatus::CODE_500;
+                    } else if (result.result_table_->DataBlockCount() == 0) {
+                        json_response["error_code"] = 0;
+                        http_status = HTTPStatus::CODE_200;
+                        json_response["deleted_rows"] = 0;
+                    } else {
+                        json_response["error_code"] = 0;
+                        http_status = HTTPStatus::CODE_200;
 
-                    // Only one block
-                    DataBlock *data_block = result.result_table_->GetDataBlockById(0).get();
-                    // Get sum delete rows
-                    Value value = data_block->GetValue(1, 0);
-                    json_response["deleted_rows"] = value.value_.big_int;
+                        // Only one block
+                        DataBlock *data_block = result.result_table_->GetDataBlockById(0).get();
+                        // Get sum delete rows
+                        Value value = data_block->GetValue(1, 0);
+                        json_response["deleted_rows"] = value.value_.big_int;
+                    }
                 } else {
                     json_response["error_code"] = result.ErrorCode();
                     json_response["error_msg"] = result.ErrorMsg();
@@ -1427,14 +1437,24 @@ public:
                 const QueryResult result = infinity->Delete(database_name, table_name, nullptr);
 
                 if (result.IsOk()) {
-                    json_response["error_code"] = 0;
-                    http_status = HTTPStatus::CODE_200;
+                    if (result.result_table_ == nullptr) {
+                        json_response["error_code"] = ErrorCode::kUnexpectedError;
+                        json_response["error_msg"] = "Empty delete result table";
+                        http_status = HTTPStatus::CODE_500;
+                    } else if (result.result_table_->DataBlockCount() == 0) {
+                        json_response["error_code"] = 0;
+                        http_status = HTTPStatus::CODE_200;
+                        json_response["deleted_rows"] = 0;
+                    } else {
+                        json_response["error_code"] = 0;
+                        http_status = HTTPStatus::CODE_200;
 
-                    // Only one block
-                    DataBlock *data_block = result.result_table_->GetDataBlockById(0).get();
-                    // Get sum delete rows
-                    Value value = data_block->GetValue(1, 0);
-                    json_response["deleted_rows"] = value.value_.big_int;
+                        // Only one block
+                        DataBlock *data_block = result.result_table_->GetDataBlockById(0).get();
+                        // Get sum delete rows
+                        Value value = data_block->GetValue(1, 0);
+                        json_response["deleted_rows"] = value.value_.big_int;
+                    }
                 } else {
                     json_response["error_code"] = result.ErrorCode();
                     json_response["error_msg"] = result.ErrorMsg();

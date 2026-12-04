@@ -1,6 +1,7 @@
 import infinity
 import polars as pl
 import pytest
+import requests
 from infinity.common import ConflictType
 from infinity.errors import ErrorCode
 from infinity.infinity_http import infinity_http
@@ -162,6 +163,52 @@ class TestInfinity:
             assert "AGGREGATE" in plan_text
 
         db_obj.drop_table("test_explain_group_by_having" + suffix, ConflictType.Error)
+
+    def test_http_missing_or_empty_output(self, suffix):
+        # Before HTTPSearch validated "output", each request below terminated the server process
+        # (UnrecoverableError -> SIGUSR1 -> SIGSEGV) instead of answering. The HTTP reference documents
+        # "output" as a required, non-empty list, so a server that rejects the request must report an
+        # invalid expression; in every case the server has to answer and to stay up. Only the search
+        # request is covered by the reference; the explain request takes the same field.
+        if suffix != "_http":
+            pytest.skip("HTTP endpoint output-validation test runs under --http")
+
+        table_name = "test_http_missing_output" + suffix
+        db_obj = self.infinity_obj.get_database("default_db")
+        db_obj.drop_table(table_name, ConflictType.Ignore)
+        table = db_obj.create_table(
+            table_name,
+            {"id": {"type": "int"}},
+            ConflictType.Error,
+        )
+        table.insert([{"id": 1}])
+
+        base_url = self.infinity_obj.net.base_url.rstrip("/")
+        table_url = f"{base_url}/databases/default_db/tables/{table_name}"
+        headers = {"accept": "application/json", "content-type": "application/json"}
+
+        cases = [
+            (f"{table_url}/docs", {"filter": "id > 0"}),
+            (f"{table_url}/docs", {"output": [], "filter": "id > 0"}),
+            (f"{table_url}/meta", {"explain_type": "physical", "filter": "id > 0"}),
+            (
+                f"{table_url}/meta",
+                {"explain_type": "physical", "output": [], "filter": "id > 0"},
+            ),
+        ]
+        for url, payload in cases:
+            resp = requests.get(url, headers=headers, json=payload, timeout=10)
+            body = resp.json()
+            assert "error_code" in body
+            if body["error_code"] != ErrorCode.OK:
+                assert body["error_code"] == ErrorCode.INVALID_EXPRESSION
+                assert "output" in body["error_msg"].lower()
+
+        # Verify the server remains alive and answers valid queries afterward.
+        res, _ = table.output(["id"]).to_pl()
+        assert res["id"].to_list() == [1]
+
+        db_obj.drop_table(table_name, ConflictType.Error)
 
 
 def test_parsed_expression_to_string_constants():

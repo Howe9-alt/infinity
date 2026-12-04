@@ -1,3 +1,5 @@
+import json
+
 import infinity
 import pandas as pd
 import polars as pl
@@ -3234,6 +3236,65 @@ class TestInfinity:
         )
         print(brute_force_res)
         pl_assert_frame_equal(brute_force_res, topK_res)
+
+        res = db_obj.drop_table(table_name, ConflictType.Error)
+        assert res.error_code == ErrorCode.OK
+
+    def test_knn_json_multiblock_filter(self, suffix):
+        table_name = "test_knn_json_multiblock_filter" + suffix
+        db_obj = self.infinity_obj.get_database("default_db")
+        db_obj.drop_table(table_name, ConflictType.Ignore)
+        table_obj = db_obj.create_table(
+            table_name,
+            {
+                "id": {"type": "int"},
+                "tags": {"type": "json"},
+                "scopes": {"type": "json"},
+                "meta": {"type": "json"},
+                "vec": {"type": "vector,2,float"},
+            },
+            ConflictType.Error,
+        )
+
+        long_keep = "long_non_inline_payload_keep_0123456789abcdef"
+        long_drop = "long_non_inline_payload_drop_0123456789abcdef"
+        # Insert > DEFAULT_VECTOR_SIZE (8192) rows so CommonQueryFilter evaluates
+        # leftover_filter_ across multiple blocks while reusing one ExpressionState.
+        total_rows = 9000
+        batch_size = 1500
+        for start in range(0, total_rows, batch_size):
+            end = min(start + batch_size, total_rows)
+            rows = [
+                {
+                    "id": i,
+                    "tags": json.dumps(["keep" if i % 2 == 0 else "drop"]),
+                    "scopes": json.dumps(["scope_a"]),
+                    "meta": json.dumps(
+                        {
+                            "tags": ["keep" if i % 2 == 0 else "drop"],
+                            "note": long_keep if i % 2 == 0 else long_drop,
+                        }
+                    ),
+                    "vec": [1.0, round(i / 20000.0, 8)],
+                }
+                for i in range(start, end)
+            ]
+            res = table_obj.insert(rows)
+            assert res.error_code == ErrorCode.OK
+
+        scope_pred = "json_contains(scopes, '\"scope_a\"')"
+        filters = [
+            f"json_contains(tags, '\"keep\"') AND {scope_pred}",
+            f"json_contains(meta, '$.tags', '\"keep\"') AND {scope_pred}",
+            f"json_extract_string(meta, '$.note') = '{long_keep}'",
+        ]
+        for expr in filters:
+            res_df, _ = (
+                table_obj.output(["id"])
+                .match_dense("vec", [1.0, 0.0], "float", "l2", 3, {"filter": expr})
+                .to_pl()
+            )
+            assert res_df["id"].to_list() == [0, 2, 4]
 
         res = db_obj.drop_table(table_name, ConflictType.Error)
         assert res.error_code == ErrorCode.OK

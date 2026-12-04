@@ -113,6 +113,16 @@ void HTTPSearch::Process(Infinity *infinity_ptr,
             }
         });
 
+        DeferFn defer_fn_group_by([&]() {
+            if (group_by_columns != nullptr) {
+                for (auto &expr : *group_by_columns) {
+                    delete expr;
+                }
+                delete group_by_columns;
+                group_by_columns = nullptr;
+            }
+        });
+
         for (auto elem : doc.get_object()) {
             auto key = std::string(static_cast<std::string_view>(elem.unescaped_key()));
             auto value = elem.value();
@@ -265,6 +275,12 @@ void HTTPSearch::Process(Infinity *infinity_ptr,
             }
         }
 
+        if (output_columns == nullptr || output_columns->empty()) {
+            response["error_code"] = ErrorCode::kInvalidExpression;
+            response["error_msg"] = "output field is required and cannot be empty";
+            return;
+        }
+
         const QueryResult result = infinity_ptr->Search(db_name,
                                                         table_name,
                                                         search_expr,
@@ -284,6 +300,12 @@ void HTTPSearch::Process(Infinity *infinity_ptr,
         order_by_list = nullptr;
         group_by_columns = nullptr;
         if (result.IsOk()) {
+            if (result.result_table_ == nullptr) {
+                response["error_code"] = ErrorCode::kUnexpectedError;
+                response["error_msg"] = "Empty query result table";
+                http_status = HTTPStatus::CODE_500;
+                return;
+            }
             size_t block_rows = result.result_table_->DataBlockCount();
             for (size_t block_id = 0; block_id < block_rows; ++block_id) {
                 DataBlock *data_block = result.result_table_->GetDataBlockById(block_id).get();
@@ -371,6 +393,13 @@ void HTTPSearch::Explain(Infinity *infinity_ptr,
         std::vector<OrderByExpr *> *order_by_list{nullptr};
         std::vector<ParsedExpr *> *group_by_columns{nullptr};
         std::unique_ptr<ParsedExpr> having{nullptr};
+        DeferFn search_fn([&]() {
+            if (search_expr != nullptr) {
+                delete search_expr;
+                search_expr = nullptr;
+            }
+        });
+
         DeferFn defer_fn([&]() {
             if (output_columns != nullptr) {
                 for (auto &expr : *output_columns) {
@@ -397,6 +426,16 @@ void HTTPSearch::Explain(Infinity *infinity_ptr,
                 }
                 delete order_by_list;
                 order_by_list = nullptr;
+            }
+        });
+
+        DeferFn defer_fn_group_by([&]() {
+            if (group_by_columns != nullptr) {
+                for (auto &expr : *group_by_columns) {
+                    delete expr;
+                }
+                delete group_by_columns;
+                group_by_columns = nullptr;
             }
         });
 
@@ -538,6 +577,12 @@ void HTTPSearch::Explain(Infinity *infinity_ptr,
             }
         }
 
+        if (output_columns == nullptr || output_columns->empty()) {
+            response["error_code"] = ErrorCode::kInvalidExpression;
+            response["error_msg"] = "output field is required and cannot be empty";
+            return;
+        }
+
         const QueryResult result = infinity_ptr->Explain(db_name,
                                                          table_name,
                                                          explain_type,
@@ -556,6 +601,12 @@ void HTTPSearch::Explain(Infinity *infinity_ptr,
         order_by_list = nullptr;
         group_by_columns = nullptr;
         if (result.IsOk()) {
+            if (result.result_table_ == nullptr) {
+                response["error_code"] = ErrorCode::kUnexpectedError;
+                response["error_msg"] = "Empty query result table";
+                http_status = HTTPStatus::CODE_500;
+                return;
+            }
             size_t block_rows = result.result_table_->DataBlockCount();
             for (size_t block_id = 0; block_id < block_rows; ++block_id) {
                 DataBlock *data_block = result.result_table_->GetDataBlockById(block_id).get();
