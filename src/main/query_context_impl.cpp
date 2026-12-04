@@ -302,6 +302,8 @@ QueryResult QueryContext::QueryStatementInternal(const BaseStatement *base_state
     } catch (UnrecoverableException &e) {
         printf("UnrecoverableException %s\n", e.what());
         LOG_CRITICAL(e.what());
+        query_result.result_table_ = nullptr;
+        query_result.status_.Init(ErrorCode::kUnexpectedError, e.what());
         raise(SIGUSR1);
         //        throw e;
     }

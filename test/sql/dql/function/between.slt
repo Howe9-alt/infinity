@@ -1,0 +1,90 @@
+statement ok
+DROP TABLE IF EXISTS test_between;
+
+statement ok
+CREATE TABLE test_between (c_int integer, c_big bigint, c_dbl double);
+
+statement ok
+INSERT INTO test_between VALUES (1, 10, 1.5), (5, 50, 5.5), (10, 100, 10.5), (15, 150, 15.5);
+
+# Inclusive bounds on INTEGER column with BIGINT integer literals
+query I
+SELECT c_int FROM test_between WHERE c_int BETWEEN 1 AND 10 ORDER BY c_int;
+----
+1
+5
+10
+
+# Inclusive bounds on BIGINT column
+query I
+SELECT c_big FROM test_between WHERE c_big BETWEEN 10 AND 100 ORDER BY c_big;
+----
+10
+50
+100
+
+# Mixed numeric types (DOUBLE column with integer literals)
+query I
+SELECT c_int FROM test_between WHERE c_dbl BETWEEN 5 AND 11 ORDER BY c_int;
+----
+5
+10
+
+# Single-point range (lower == upper) must match boundary row
+query I
+SELECT c_int FROM test_between WHERE c_int BETWEEN 5 AND 5;
+----
+5
+
+# Empty range (lower > upper)
+query I
+SELECT c_int FROM test_between WHERE c_int BETWEEN 10 AND 1;
+----
+
+# Nullable column operands
+statement ok
+DROP TABLE IF EXISTS test_between_null;
+
+statement ok
+CREATE TABLE test_between_null (id integer, c_int integer);
+
+statement ok
+INSERT INTO test_between_null VALUES (1, 1), (2, 5), (3, 10), (4, NULL);
+
+query I
+SELECT id FROM test_between_null WHERE c_int BETWEEN 1 AND 10 ORDER BY id;
+----
+1
+2
+3
+
+# Three-valued logic: x BETWEEN low AND high is x >= low AND x <= high, so a NULL
+# operand makes the result unknown unless the other comparison is false. A WHERE
+# keeps unknown out exactly like false.
+query I
+SELECT id FROM test_between_null WHERE c_int BETWEEN NULL AND 3 ORDER BY id;
+----
+
+query I
+SELECT id FROM test_between_null WHERE c_int BETWEEN 3 AND NULL ORDER BY id;
+----
+
+# NOT tells the two apart: only the rows whose BETWEEN result is false come back.
+# c >= NULL AND c <= 3 is unknown for c <= 3 and false for c > 3.
+query I
+SELECT id FROM test_between_null WHERE NOT (c_int BETWEEN NULL AND 3) ORDER BY id;
+----
+2
+3
+
+# c >= 3 AND c <= NULL is false for c < 3 and unknown for c >= 3.
+query I
+SELECT id FROM test_between_null WHERE NOT (c_int BETWEEN 3 AND NULL) ORDER BY id;
+----
+1
+
+statement ok
+DROP TABLE test_between_null;
+
+statement ok
+DROP TABLE test_between;

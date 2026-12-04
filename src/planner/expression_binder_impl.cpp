@@ -161,44 +161,55 @@ std::shared_ptr<BaseExpression> ExpressionBinder::BuildBetweenExpr(const Between
     auto upper_ptr = BuildExpression(*expr.upper_bound_, bind_context_ptr, depth, false);
 
     NewCatalog *catalog = query_context_->storage()->new_catalog();
-    std::shared_ptr<FunctionExpression> left_function_expr{nullptr}, right_function_expr{nullptr};
 
-    {
-        std::string left_func = ">";
+    auto bind_comparison = [&](const std::string &func_name,
+                               const std::shared_ptr<BaseExpression> &lhs,
+                               const std::shared_ptr<BaseExpression> &rhs) -> std::shared_ptr<BaseExpression> {
         std::vector<std::shared_ptr<BaseExpression>> arguments;
         arguments.reserve(2);
-        arguments.emplace_back(value_ptr);
-        arguments.emplace_back(lower_ptr);
-        std::shared_ptr<FunctionSet> function_set_ptr = NewCatalog::GetFunctionSetByName(catalog, left_func);
+        arguments.emplace_back(lhs);
+        arguments.emplace_back(rhs);
+        std::shared_ptr<FunctionSet> function_set_ptr = NewCatalog::GetFunctionSetByName(catalog, func_name);
         CheckFuncType(function_set_ptr->type_);
         auto scalar_function_set_ptr = static_pointer_cast<ScalarFunctionSet>(function_set_ptr);
         ScalarFunction scalar_function = scalar_function_set_ptr->GetMostMatchFunction(arguments);
-        left_function_expr = std::make_shared<FunctionExpression>(scalar_function, arguments);
-    }
+        for (size_t idx = 0; idx < arguments.size(); ++idx) {
+            if (arguments[idx]->Type().type() == LogicalType::kNull) {
+                return std::make_shared<ValueExpression>(Value::MakeNull());
+            }
+        }
+        for (size_t idx = 0; idx < arguments.size(); ++idx) {
+            if (arguments[idx]->Type() == scalar_function.parameter_types_[idx]) {
+                continue;
+            }
+            std::string name = arguments[idx]->Name();
+            arguments[idx] = CastExpression::AddCastToType(arguments[idx], scalar_function.parameter_types_[idx]);
+            arguments[idx]->alias_ = name;
+        }
+        return std::make_shared<FunctionExpression>(scalar_function, arguments);
+    };
 
-    {
-        std::string left_func = "<";
-        std::vector<std::shared_ptr<BaseExpression>> arguments;
-        arguments.reserve(2);
-        arguments.emplace_back(value_ptr);
-        arguments.emplace_back(upper_ptr);
-        std::shared_ptr<FunctionSet> function_set_ptr = NewCatalog::GetFunctionSetByName(catalog, left_func);
-        CheckFuncType(function_set_ptr->type_);
-        auto scalar_function_set_ptr = static_pointer_cast<ScalarFunctionSet>(function_set_ptr);
-        ScalarFunction scalar_function = scalar_function_set_ptr->GetMostMatchFunction(arguments);
-        right_function_expr = std::make_shared<FunctionExpression>(scalar_function, arguments);
-    }
+    auto left_expr = bind_comparison(">=", value_ptr, lower_ptr);
+    auto right_expr = bind_comparison("<=", value_ptr, upper_ptr);
 
     std::string and_func = "and";
     std::vector<std::shared_ptr<BaseExpression>> arguments;
     arguments.reserve(2);
-    arguments.emplace_back(left_function_expr);
-    arguments.emplace_back(right_function_expr);
+    arguments.emplace_back(left_expr);
+    arguments.emplace_back(right_expr);
 
     std::shared_ptr<FunctionSet> function_set_ptr = NewCatalog::GetFunctionSetByName(catalog, and_func);
     CheckFuncType(function_set_ptr->type_);
     auto scalar_function_set_ptr = static_pointer_cast<ScalarFunctionSet>(function_set_ptr);
     ScalarFunction scalar_function = scalar_function_set_ptr->GetMostMatchFunction(arguments);
+    for (size_t idx = 0; idx < arguments.size(); ++idx) {
+        if (arguments[idx]->Type() == scalar_function.parameter_types_[idx]) {
+            continue;
+        }
+        std::string name = arguments[idx]->Name();
+        arguments[idx] = CastExpression::AddCastToType(arguments[idx], scalar_function.parameter_types_[idx]);
+        arguments[idx]->alias_ = name;
+    }
     return std::make_shared<FunctionExpression>(scalar_function, arguments);
 }
 

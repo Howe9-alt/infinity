@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import logging
+import math
 from threading import Lock
 
 import infinity
@@ -20,13 +21,26 @@ from infinity.common import NetworkAddress
 
 
 class ConnectionPool:
-    def __init__(self, uri=NetworkAddress("127.0.0.1", 23817), max_size=16):
+    def __init__(
+        self,
+        uri=NetworkAddress("127.0.0.1", 23817),
+        max_size=16,
+        timeout: float | None = None,
+    ):
+        if timeout is not None and (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
+            raise ValueError("timeout must be a positive finite number of seconds")
         self.uri_ = uri
         self.max_size_ = max_size
+        self.timeout_ = timeout
         self.free_pool_ = []
         self.lock_ = Lock()
-        for i in range(max_size):
-            self._create_conn()
+        for _ in range(max_size):
+            self.free_pool_.append(self._create_conn())
 
     def __del__(self):
         try:
@@ -35,16 +49,21 @@ class ConnectionPool:
             pass  # Ignore errors in destructor
 
     def _create_conn(self):
-        infinity_coon = infinity.connect(self.uri_)
-        self.free_pool_.append(infinity_coon)
+        if self.timeout_ is not None:
+            return infinity.connect(self.uri_, timeout=self.timeout_)
+        return infinity.connect(self.uri_)
 
     def get_conn(self):
         with self.lock_:
-            if len(self.free_pool_) == 0:
-                self._create_conn()
-            conn = self.free_pool_.pop()
-            logging.debug("get_conn")
-            return conn
+            if self.free_pool_:
+                conn = self.free_pool_.pop()
+                logging.debug("get_conn")
+                return conn
+        # Establish a new connection outside self.lock_ so a slow or stalled
+        # handshake cannot block release_conn() or other callers.
+        conn = self._create_conn()
+        logging.debug("get_conn")
+        return conn
 
     def release_conn(self, conn):
         """
@@ -60,9 +79,11 @@ class ConnectionPool:
     def destroy(self):
         if not hasattr(self, "free_pool_"):
             return
-        for conn in iter(self.free_pool_):
+        with self.lock_:
+            conns = list(self.free_pool_)
+            self.free_pool_.clear()
+        for conn in conns:
             try:
                 conn.disconnect()
             except Exception:
                 pass  # Ignore errors when disconnecting
-        self.free_pool_.clear()
